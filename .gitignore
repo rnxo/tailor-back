@@ -1,6 +1,9 @@
 # prod
 dist/
 
+#vibe-wise
+.vibe-wise/
+
 # dev
 .yarn/
 !.yarn/releases
