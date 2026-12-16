@@ -5,3 +5,5 @@ interface News {
   sourceMedia: string;
   sourceUrl: string;
 }
+
+export default News
