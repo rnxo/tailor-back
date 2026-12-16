@@ -4,6 +4,9 @@ dist/
 #vibe-wise
 .vibe-wise/
 
+#impl-plan
+impl-plan/
+
 # dev
 .yarn/
 !.yarn/releases
