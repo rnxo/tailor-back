@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tailor バックエンド DB 設計（D1）</title>
+<style>
+  :root {
+    --bg: #f7f7f5; --card: #ffffff; --ink: #1f2328; --muted: #656d76;
+    --line: #d8dee4; --accent: #2f6feb; --pk: #b35900; --fk: #1a7f37;
+    --uq: #8250df; --soft: #eef3fd;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font-family: -apple-system, "Segoe UI", "Hiragino Sans", "Yu Gothic UI", Meiryo, sans-serif;
+    line-height: 1.7;
+  }
+  header { background: var(--ink); color: #fff; padding: 32px 24px; }
+  header h1 { margin: 0 0 4px; font-size: 1.6rem; }
+  header p { margin: 0; color: #c9d1d9; font-size: .9rem; }
+  main { max-width: 1040px; margin: 0 auto; padding: 24px; }
+  nav { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px 20px; margin-bottom: 24px; }
+  nav ol { margin: 0; padding-left: 20px; columns: 2; }
+  nav a { color: var(--accent); text-decoration: none; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 20px 24px; margin-bottom: 24px; }
+  h2 { margin-top: 0; font-size: 1.25rem; border-bottom: 2px solid var(--line); padding-bottom: 6px; }
+  h3 { font-size: 1.05rem; margin: 28px 0 8px; font-family: ui-monospace, Consolas, monospace; }
+  h3 .desc { font-family: inherit; font-weight: normal; color: var(--muted); font-size: .9rem; margin-left: 8px; }
+  table { width: 100%; border-collapse: collapse; font-size: .92rem; }
+  th, td { border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; }
+  th { background: #f0f2f4; font-weight: 600; }
+  td code, li code, p code { font-family: ui-monospace, Consolas, monospace; background: #f0f2f4; padding: 1px 5px; border-radius: 4px; }
+  td.col { font-family: ui-monospace, Consolas, monospace; white-space: nowrap; }
+  .tag { display: inline-block; font-size: .72rem; font-weight: 700; padding: 0 6px; border-radius: 4px; margin-right: 4px; color: #fff; }
+  .nn { background: #cf222e; } .pk { background: var(--pk); } .fk { background: var(--fk); } .uq { background: var(--uq); } .nl { background: #6e7781; }
+  .note { background: var(--soft); border-left: 4px solid var(--accent); padding: 10px 14px; border-radius: 0 6px 6px 0; margin: 12px 0; font-size: .92rem; }
+  .warn { background: #fff8c5; border-left-color: #bf8700; }
+  .who { font-size: .8rem; color: var(--muted); white-space: nowrap; }
+  .diagram { overflow-x: auto; }
+  svg text { font-family: ui-monospace, Consolas, monospace; }
+  pre { background: #161b22; color: #e6edf3; padding: 16px; border-radius: 8px; overflow-x: auto; font-size: .85rem; line-height: 1.5; }
+  .legend span { margin-right: 14px; font-size: .85rem; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Tailor バックエンド DB 設計（Cloudflare D1）</h1>
+  <p>2026-12-16 のテーブル設計チェックポイントで確定した内容のまとめ ／ 更新日 2026-12-17</p>
+</header>
+<main>
+
+<nav>
+  <ol>
+    <li><a href="#premise">前提と方針</a></li>
+    <li><a href="#er">ER 図</a></li>
+    <li><a href="#tables">テーブル定義</a></li>
+    <li><a href="#relations">テーブルの関係</a></li>
+    <li><a href="#queries">主な使われ方</a></li>
+    <li><a href="#open">未決事項</a></li>
+  </ol>
+</nav>
+
+<section id="premise">
+  <h2>1. 前提と方針</h2>
+  <table>
+    <tr><th style="width:22%">項目</th><th>決定内容</th><th style="width:16%">理由・補足</th></tr>
+    <tr><td>保存先</td><td>Cloudflare D1（SQLite ベース）</td><td>表示時の絞り込みと URL 重複判定を SQL で実現できるため</td></tr>
+    <tr><td>保存方式</td><td>取得した記事は<strong>全件保存</strong>し、フロントからの要求時にその時点の興味タグで絞り込んで返す</td><td>興味の設定を頻繁に変える想定／MVP でフィルタロジックを調整したい</td></tr>
+    <tr><td>ID の型</td><td><code>TEXT</code> の UUID（アプリ側で生成）</td><td>2026-12-17 決定</td></tr>
+    <tr><td>日時の持ち方</td><td><code>TEXT</code> の ISO 8601（例: <code>2026-12-17T09:00:00Z</code>）</td><td>2026-12-17 決定</td></tr>
+    <tr><td>削除時の動作</td><td>外部キーはすべて <code>ON DELETE CASCADE</code>（親を消すと関連行も消える）</td><td>2026-12-17 決定</td></tr>
+    <tr><td>カテゴリ</td><td><code>articles.category</code>（<code>TEXT NOT NULL DEFAULT 'NONE'</code>）を追加</td><td>2026-12-17 決定。Qiita などカテゴリがない記事は <code>'NONE'</code></td></tr>
+    <tr><td>重複判定</td><td><code>url</code> が同じなら同じ記事（取得元をまたいでも 1 件）。<code>articles.url</code> に UNIQUE 制約</td><td>同じ記事が 2 回出るのはノイズ</td></tr>
+    <tr><td>取得元</td><td>初期スコープは Qiita（API v2・タグなしで新着取得）のみ。Zenn・Hacker News は後で検討</td><td>Zenn・HN はタグがないため扱いを後で議論</td></tr>
+    <tr><td>取得タイミング</td><td>Cron Triggers。現段階は 1 日 1 回（JST 0:00 = UTC 15:00）</td><td>MVP では数時間おきに変更予定</td></tr>
+    <tr><td>ユーザー</td><td>MVP は本人 1 人のみ。将来は複数ユーザー</td><td>最初から <code>users</code> テーブルを用意</td></tr>
+    <tr><td>MVP のフィルタ</td><td><code>user_tags</code> のタグだけで絞り込む</td><td>—</td></tr>
+    <tr><td>興味度（将来）</td><td>保存せず、表示のたびに <code>histories</code> から計算する</td><td>将来は AI（Gemini 等）で数値化する構想</td></tr>
+    <tr><td>フィルタ結果</td><td>MVP では保存しない</td><td>前提として承認済み</td></tr>
+  </table>
+</section>
+
+<section id="er">
+  <h2>2. ER 図</h2>
+  <p class="legend"><span><span class="tag pk">PK</span>主キー</span><span><span class="tag fk">FK</span>外部キー（参照）</span><span><span class="tag uq">UQ</span>一意制約</span><span><span class="tag nn">NN</span>NOT NULL</span><span><span class="tag nl">NULL</span>NULL 可（それ以外の列はすべて NOT NULL）</span></p>
+  <div class="diagram">
+  <svg viewBox="0 0 960 420" width="960" height="420" role="img" aria-label="6つのテーブルの ER 図">
+    <defs>
+      <style>
+        .box { fill: #fff; stroke: #57606a; stroke-width: 1.2; }
+        .hd { fill: #1f2328; }
+        .hdt { fill: #fff; font-size: 14px; font-weight: 700; }
+        .ct { fill: #1f2328; font-size: 12.5px; }
+        .k { font-size: 10.5px; font-weight: 700; }
+        .rel { fill: none; stroke: #2f6feb; stroke-width: 1.6; }
+        .card { fill: #2f6feb; font-size: 12px; font-weight: 700; font-family: sans-serif; }
+        .sep { stroke: #d8dee4; }
+      </style>
+    </defs>
+
+    <!-- relations (drawn first) -->
+    <path class="rel" d="M280 85 H320 V111 H360"/>
+    <text class="card" x="286" y="80">1</text><text class="card" x="346" y="106">N</text>
+    <path class="rel" d="M600 137 H640 V85 H680"/>
+    <text class="card" x="606" y="132">N</text><text class="card" x="668" y="80">1</text>
+    <path class="rel" d="M160 124 V300"/>
+    <text class="card" x="166" y="142">1</text><text class="card" x="166" y="294">N</text>
+    <path class="rel" d="M280 371 H320 V345 H360"/>
+    <text class="card" x="286" y="366">N</text><text class="card" x="348" y="340">1</text>
+    <path class="rel" d="M600 345 H640 V371 H680"/>
+    <text class="card" x="606" y="340">1</text><text class="card" x="666" y="366">N</text>
+    <path class="rel" d="M800 254 V300"/>
+    <text class="card" x="806" y="270">1</text><text class="card" x="806" y="294">N</text>
+
+    <!-- users -->
+    <rect class="box" x="40" y="40" width="240" height="84" rx="6"/>
+    <rect class="hd" x="40" y="40" width="240" height="32" rx="6"/><rect class="hd" x="40" y="60" width="240" height="12"/>
+    <text class="hdt" x="54" y="61">users</text>
+    <text class="ct" x="54" y="89"><tspan class="k" fill="#b35900">PK </tspan> id</text>
+    <line class="sep" x1="40" y1="98" x2="280" y2="98"/>
+    <text class="ct" x="54" y="115">created_at</text>
+
+    <!-- histories -->
+    <rect class="box" x="360" y="40" width="240" height="188" rx="6"/>
+    <rect class="hd" x="360" y="40" width="240" height="32" rx="6"/><rect class="hd" x="360" y="60" width="240" height="12"/>
+    <text class="hdt" x="374" y="61">histories</text>
+    <text class="ct" x="374" y="89"><tspan class="k" fill="#b35900">PK </tspan> id</text>
+    <text class="ct" x="374" y="115"><tspan class="k" fill="#1a7f37">FK </tspan> user_id</text>
+    <text class="ct" x="374" y="141"><tspan class="k" fill="#1a7f37">FK </tspan> article_id</text>
+    <text class="ct" x="374" y="167">opened_at</text>
+    <text class="ct" x="374" y="193">view_seconds <tspan class="k" fill="#6e7781">NULL</tspan></text>
+    <text class="ct" x="374" y="219">opened_external <tspan fill="#656d76">(0/1)</tspan></text>
+
+    <!-- articles -->
+    <rect class="box" x="680" y="40" width="240" height="214" rx="6"/>
+    <rect class="hd" x="680" y="40" width="240" height="32" rx="6"/><rect class="hd" x="680" y="60" width="240" height="12"/>
+    <text class="hdt" x="694" y="61">articles</text>
+    <text class="ct" x="694" y="89"><tspan class="k" fill="#b35900">PK </tspan> id</text>
+    <text class="ct" x="694" y="115">title</text>
+    <text class="ct" x="694" y="141">url <tspan class="k" fill="#8250df">UQ</tspan></text>
+    <text class="ct" x="694" y="167">source</text>
+    <text class="ct" x="694" y="193">category <tspan fill="#656d76">= 'NONE'</tspan></text>
+    <text class="ct" x="694" y="219">published_at</text>
+    <text class="ct" x="694" y="245">fetched_at</text>
+
+    <!-- user_tags -->
+    <rect class="box" x="40" y="300" width="240" height="84" rx="6"/>
+    <rect class="hd" x="40" y="300" width="240" height="32" rx="6"/><rect class="hd" x="40" y="320" width="240" height="12"/>
+    <text class="hdt" x="54" y="321">user_tags</text>
+    <text class="ct" x="54" y="349"><tspan class="k" fill="#b35900">PK</tspan><tspan class="k" fill="#1a7f37">FK </tspan> user_id</text>
+    <text class="ct" x="54" y="375"><tspan class="k" fill="#b35900">PK</tspan><tspan class="k" fill="#1a7f37">FK </tspan> tag_id</text>
+
+    <!-- tags -->
+    <rect class="box" x="360" y="300" width="240" height="84" rx="6"/>
+    <rect class="hd" x="360" y="300" width="240" height="32" rx="6"/><rect class="hd" x="360" y="320" width="240" height="12"/>
+    <text class="hdt" x="374" y="321">tags</text>
+    <text class="ct" x="374" y="349"><tspan class="k" fill="#b35900">PK </tspan> id</text>
+    <text class="ct" x="374" y="375">name <tspan class="k" fill="#8250df">UQ</tspan></text>
+
+    <!-- article_tags -->
+    <rect class="box" x="680" y="300" width="240" height="84" rx="6"/>
+    <rect class="hd" x="680" y="300" width="240" height="32" rx="6"/><rect class="hd" x="680" y="320" width="240" height="12"/>
+    <text class="hdt" x="694" y="321">article_tags</text>
+    <text class="ct" x="694" y="349"><tspan class="k" fill="#b35900">PK</tspan><tspan class="k" fill="#1a7f37">FK </tspan> article_id</text>
+    <text class="ct" x="694" y="375"><tspan class="k" fill="#b35900">PK</tspan><tspan class="k" fill="#1a7f37">FK </tspan> tag_id</text>
+  </svg>
+  </div>
+  <p class="note">上段は「誰がどの記事を開いたか」（users → histories ← articles）、下段は「タグを介した多対多」（users ⇄ tags ⇄ articles）。<code>user_tags</code> と <code>article_tags</code> が中間テーブル。</p>
+</section>
+
+<section id="tables">
+  <h2>3. テーブル定義</h2>
+  <p class="note">ID は <code>TEXT</code>（UUID）、日時は <code>TEXT</code>（ISO 8601）、外部キーはすべて <code>ON DELETE CASCADE</code>。<code>view_seconds</code> 以外の列はすべて <code>NOT NULL</code>。インデックスは<a href="#open">未決事項</a>参照。実体は <code>migrations/0001_init.sql</code>。</p>
+
+  <h3>users <span class="desc">アプリの利用者（MVP は本人 1 人）</span></h3>
+  <table>
+    <tr><th style="width:22%">列</th><th style="width:30%">型・制約</th><th>意味</th></tr>
+    <tr><td class="col">id</td><td><code>TEXT</code> <span class="tag pk">PK</span></td><td>ユーザーの内部 ID</td></tr>
+    <tr><td class="col">created_at</td><td><code>TEXT</code> <span class="tag nn">NN</span></td><td>登録日時</td></tr>
+  </table>
+
+  <h3>articles <span class="desc">取得した記事（全件保存）</span></h3>
+  <table>
+    <tr><th style="width:22%">列</th><th style="width:30%">型・制約</th><th>意味</th></tr>
+    <tr><td class="col">id</td><td><code>TEXT</code> <span class="tag pk">PK</span></td><td>記事の内部 ID</td></tr>
+    <tr><td class="col">title</td><td><code>TEXT</code> <span class="tag nn">NN</span></td><td>記事タイトル</td></tr>
+    <tr><td class="col">url</td><td><code>TEXT</code> <span class="tag nn">NN</span><span class="tag uq">UQ</span></td><td>記事 URL。重複判定のキー（取得元をまたいでも同じ URL は 1 件）</td></tr>
+    <tr><td class="col">source</td><td><code>TEXT</code> <span class="tag nn">NN</span></td><td>取得元（Qiita / Zenn / Hacker News）</td></tr>
+    <tr><td class="col">category</td><td><code>TEXT</code> <span class="tag nn">NN</span>既定値 <code>'NONE'</code></td><td>記事のカテゴリ（2026-12-17 追加）。値がない記事は <code>'NONE'</code> が入る。値の出どころは未決</td></tr>
+    <tr><td class="col">published_at</td><td><code>TEXT</code> <span class="tag nn">NN</span></td><td>記事の公開日時</td></tr>
+    <tr><td class="col">fetched_at</td><td><code>TEXT</code> <span class="tag nn">NN</span></td><td>Tailor が取得した日時</td></tr>
+  </table>
+  <p class="note">当初の記事構造にあった <code>tags</code> 列は、多対多を表すため <code>article_tags</code> テーブルへ移動しました。</p>
+<pre>CREATE TABLE articles (
+  id           TEXT PRIMARY KEY,
+  title        TEXT NOT NULL,
+  url          TEXT NOT NULL UNIQUE,
+  source       TEXT NOT NULL,
+  category     TEXT NOT NULL DEFAULT 'NONE',
+  published_at TEXT NOT NULL,
+  fetched_at   TEXT NOT NULL
+);</pre>
+<p>TypeScript 側の型は <code>src/types/article.ts</code> の <code>Article</code>（列名は camelCase: <code>publishedAt</code>, <code>fetchedAt</code>）。</p>
+
+  <h3>tags <span class="desc">タグの一覧（記事・ユーザーで共有）</span></h3>
+  <table>
+    <tr><th style="width:22%">列</th><th style="width:30%">型・制約</th><th>意味</th></tr>
+    <tr><td class="col">id</td><td><code>TEXT</code> <span class="tag pk">PK</span></td><td>タグの内部 ID</td></tr>
+    <tr><td class="col">name</td><td><code>TEXT</code> <span class="tag nn">NN</span><span class="tag uq">UQ</span></td><td>タグ名（例: TypeScript, React）</td></tr>
+  </table>
+
+  <h3>article_tags <span class="desc">記事 ⇄ タグ の中間テーブル</span></h3>
+  <table>
+    <tr><th style="width:22%">列</th><th style="width:30%">型・制約</th><th>意味</th></tr>
+    <tr><td class="col">article_id</td><td><code>TEXT</code> <span class="tag pk">PK</span><span class="tag fk">FK</span> → articles.id <code>CASCADE</code></td><td>記事</td></tr>
+    <tr><td class="col">tag_id</td><td><code>TEXT</code> <span class="tag pk">PK</span><span class="tag fk">FK</span> → tags.id <code>CASCADE</code></td><td>その記事に付いたタグ</td></tr>
+  </table>
+  <p class="note">主キーは <code>(article_id, tag_id)</code> の複合主キー。同じ記事に同じタグが 2 回付くことはない。</p>
+
+  <h3>user_tags <span class="desc">ユーザー ⇄ タグ の中間テーブル（興味タグ）</span></h3>
+  <table>
+    <tr><th style="width:22%">列</th><th style="width:30%">型・制約</th><th>意味</th></tr>
+    <tr><td class="col">user_id</td><td><code>TEXT</code> <span class="tag pk">PK</span><span class="tag fk">FK</span> → users.id <code>CASCADE</code></td><td>ユーザー</td></tr>
+    <tr><td class="col">tag_id</td><td><code>TEXT</code> <span class="tag pk">PK</span><span class="tag fk">FK</span> → tags.id <code>CASCADE</code></td><td>そのユーザーが設定した興味タグ</td></tr>
+  </table>
+  <p class="note">主キーは <code>(user_id, tag_id)</code> の複合主キー。MVP のフィルタはこのテーブルのタグだけを使う。</p>
+
+  <h3>histories <span class="desc">記事を開いた記録（開いた 1 回ごとに 1 行）</span></h3>
+  <table>
+    <tr><th style="width:22%">列</th><th style="width:30%">型・制約</th><th>意味</th></tr>
+    <tr><td class="col">id</td><td><code>TEXT</code> <span class="tag pk">PK</span></td><td>履歴の内部 ID</td></tr>
+    <tr><td class="col">user_id</td><td><code>TEXT</code> <span class="tag nn">NN</span><span class="tag fk">FK</span> → users.id <code>CASCADE</code></td><td>開いたユーザー</td></tr>
+    <tr><td class="col">article_id</td><td><code>TEXT</code> <span class="tag nn">NN</span><span class="tag fk">FK</span> → articles.id <code>CASCADE</code></td><td>開いた記事</td></tr>
+    <tr><td class="col">opened_at</td><td><code>TEXT</code> <span class="tag nn">NN</span></td><td>開いた日時</td></tr>
+    <tr><td class="col">view_seconds</td><td><code>INTEGER</code> <span class="tag nl">NULL</span></td><td>閲覧秒数（計測できなかった場合は NULL）</td></tr>
+    <tr><td class="col">opened_external</td><td><code>INTEGER</code> <span class="tag nn">NN</span><code>CHECK (0, 1)</code></td><td>外部ブラウザ等で元記事を開いたか（0 か 1 以外は入らない）</td></tr>
+  </table>
+  <p class="note">イベント（開いた事実）だけを記録し、興味度のような集計値は入れない。興味度は必要なときにこの表から計算する。</p>
+</section>
+
+<section id="relations">
+  <h2>4. テーブルの関係</h2>
+  <table>
+    <tr><th>関係</th><th style="width:16%">種類</th><th>表し方</th></tr>
+    <tr><td>ユーザー と 閲覧履歴</td><td>1 対 多</td><td><code>histories.user_id</code> → <code>users.id</code></td></tr>
+    <tr><td>記事 と 閲覧履歴</td><td>1 対 多</td><td><code>histories.article_id</code> → <code>articles.id</code></td></tr>
+    <tr><td>記事 と タグ</td><td>多 対 多</td><td>中間テーブル <code>article_tags</code></td></tr>
+    <tr><td>ユーザー と 興味タグ</td><td>多 対 多</td><td>中間テーブル <code>user_tags</code></td></tr>
+  </table>
+</section>
+
+<section id="queries">
+  <h2>5. 主な使われ方</h2>
+  <ul>
+    <li><strong>記事の保存（Cron）</strong>：<code>articles</code> に挿入（<code>url</code> が既にあれば重複としてスキップ）→ タグを <code>tags</code> に登録 → <code>article_tags</code> で記事とタグを結ぶ。</li>
+    <li><strong>興味タグの設定</strong>：<code>user_tags</code> に行を追加・削除する。</li>
+    <li><strong>記事一覧の取得（フロントからの要求）</strong>：<code>user_tags</code> のタグを持つ記事を <code>article_tags</code> 経由で絞り込んで返す。</li>
+    <li><strong>記事を開いた記録</strong>：<code>histories</code> に 1 行追加する。</li>
+  </ul>
+  <p>参考までに、MVP のフィルタを SQL で書くとおおよそ次の形になります（実装時の参考。確定した SQL ではありません）。</p>
+<pre>SELECT DISTINCT a.*
+FROM articles a
+JOIN article_tags at ON at.article_id = a.id
+JOIN user_tags    ut ON ut.tag_id     = at.tag_id
+WHERE ut.user_id = ?
+ORDER BY a.published_at DESC;</pre>
+</section>
+
+<section id="open">
+  <h2>6. 未決事項（DB まわり）</h2>
+  <table>
+    <tr><th>項目</th><th>内容</th></tr>
+    <tr><td><code>category</code> の中身</td><td>どこから値を取るか（Qiita API にはカテゴリがない）、タグとの違い</td></tr>
+    <tr><td>インデックス</td><td>絞り込み・並び替えに使う列（例: <code>published_at</code>、<code>histories.user_id</code>）への追加</td></tr>
+    <tr><td>古い記事の削除ルール</td><td>全件保存方式のため、いずれ必要</td></tr>
+    <tr><td>URL の正規化</td><td>末尾スラッシュや utm パラメータを揃えてから重複判定するか</td></tr>
+    <tr><td>タグのない取得元</td><td>Zenn・Hacker News の記事を <code>article_tags</code> でどう扱うか</td></tr>
+    <tr><td>タグ名の表記ゆれ</td><td>「TypeScript」と「typescript」を同じタグとみなすか</td></tr>
+    <tr><td>ユーザー識別・認証</td><td><code>users</code> にどんな情報を持たせるか（認証方式が決まってから）</td></tr>
+  </table>
+</section>
+
+</main>
+</body>
+</html>
