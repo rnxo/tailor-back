@@ -1,5 +1,5 @@
 import { Hono } from 'hono'
-import news from './features/news'
+import news from '@/features/article'
 
 const app = new Hono()
 
