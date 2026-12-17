@@ -2,7 +2,14 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "my-app",
   "main": "src/index.ts",
-  "compatibility_date": "2026-12-03"
+  "compatibility_date": "2026-12-03",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "tailor-db",
+      "migrations_dir": "migrations"
+    }
+  ]
   // "compatibility_flags": [
   //   "nodejs_compat"
   // ],
