@@ -19,7 +19,7 @@ CREATE TABLE articles (
 
 CREATE TABLE tags (
   id   TEXT PRIMARY KEY,
-  name TEXT NOT NULL UNIQUE
+  name TEXT NOT NULL UNIQUE CHECK (name = lower(name)) -- タグ名は小文字のみ
 );
 
 CREATE TABLE article_tags (

@@ -71,7 +71,9 @@
     <tr><td>日時の持ち方</td><td><code>TEXT</code> の ISO 8601（例: <code>2026-12-17T09:00:00Z</code>）</td><td>2026-12-17 決定</td></tr>
     <tr><td>削除時の動作</td><td>外部キーはすべて <code>ON DELETE CASCADE</code>（親を消すと関連行も消える）</td><td>2026-12-17 決定</td></tr>
     <tr><td>カテゴリ</td><td><code>articles.category</code>（<code>TEXT NOT NULL DEFAULT 'NONE'</code>）を追加</td><td>2026-12-17 決定。Qiita などカテゴリがない記事は <code>'NONE'</code></td></tr>
-    <tr><td>重複判定</td><td><code>url</code> が同じなら同じ記事（取得元をまたいでも 1 件）。<code>articles.url</code> に UNIQUE 制約</td><td>同じ記事が 2 回出るのはノイズ</td></tr>
+    <tr><td>タグ名</td><td>すべて小文字。<code>CHECK (name = lower(name))</code> と、SQL の <code>lower(trim(?))</code> で D1 側でそろえる</td><td>2026-12-17 決定</td></tr>
+    <tr><td>ユーザー</td><td>MVP では本人のユーザー行を seed で作る</td><td>2026-12-17 決定</td></tr>
+    <tr><td>重複判定</td><td><code>url</code> が同じなら同じ記事（取得元をまたいでも 1 件）。<code>articles.url</code> に UNIQUE 制約。URL の正規化はしない（2026-12-17 決定）</td><td>同じ記事が 2 回出るのはノイズ</td></tr>
     <tr><td>取得元</td><td>初期スコープは Qiita（API v2・タグなしで新着取得）のみ。Zenn・Hacker News は後で検討</td><td>Zenn・HN はタグがないため扱いを後で議論</td></tr>
     <tr><td>取得タイミング</td><td>Cron Triggers。現段階は 1 日 1 回（JST 0:00 = UTC 15:00）</td><td>MVP では数時間おきに変更予定</td></tr>
     <tr><td>ユーザー</td><td>MVP は本人 1 人のみ。将来は複数ユーザー</td><td>最初から <code>users</code> テーブルを用意</td></tr>
@@ -207,7 +209,7 @@
   <table>
     <tr><th style="width:22%">列</th><th style="width:30%">型・制約</th><th>意味</th></tr>
     <tr><td class="col">id</td><td><code>TEXT</code> <span class="tag pk">PK</span></td><td>タグの内部 ID</td></tr>
-    <tr><td class="col">name</td><td><code>TEXT</code> <span class="tag nn">NN</span><span class="tag uq">UQ</span></td><td>タグ名（例: TypeScript, React）</td></tr>
+    <tr><td class="col">name</td><td><code>TEXT</code> <span class="tag nn">NN</span><span class="tag uq">UQ</span><code>CHECK (小文字のみ)</code></td><td>タグ名。すべて小文字（例: typescript, react）。保存時に SQL の <code>lower(trim(?))</code> で小文字にそろえる</td></tr>
   </table>
 
   <h3>article_tags <span class="desc">記事 ⇄ タグ の中間テーブル</span></h3>
@@ -274,9 +276,7 @@ ORDER BY a.published_at DESC;</pre>
     <tr><td><code>category</code> の中身</td><td>どこから値を取るか（Qiita API にはカテゴリがない）、タグとの違い</td></tr>
     <tr><td>インデックス</td><td>絞り込み・並び替えに使う列（例: <code>published_at</code>、<code>histories.user_id</code>）への追加</td></tr>
     <tr><td>古い記事の削除ルール</td><td>全件保存方式のため、いずれ必要</td></tr>
-    <tr><td>URL の正規化</td><td>末尾スラッシュや utm パラメータを揃えてから重複判定するか</td></tr>
     <tr><td>タグのない取得元</td><td>Zenn・Hacker News の記事を <code>article_tags</code> でどう扱うか</td></tr>
-    <tr><td>タグ名の表記ゆれ</td><td>「TypeScript」と「typescript」を同じタグとみなすか</td></tr>
     <tr><td>ユーザー識別・認証</td><td><code>users</code> にどんな情報を持たせるか（認証方式が決まってから）</td></tr>
   </table>
 </section>

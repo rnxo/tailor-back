@@ -1,5 +1,5 @@
 import { Hono } from 'hono'
-import news from '@/features/article'
+import article from '@/features/article'
 
 const app = new Hono()
 
@@ -7,6 +7,6 @@ app.get('/', (c) => {
   return c.text('Hello Hono!')
 })
 
-app.route('/news', news)
+app.route('/article', article)
 
 export default app
