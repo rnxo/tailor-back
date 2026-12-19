@@ -1,6 +1,6 @@
 // articles テーブル（docs/db-schema.html）に合わせたモック用の型
 // TODO: 列のデータ型（id や日時を string / number のどちらで持つか）は未決
-interface News {
+interface Article {
   id: string; 
   title: string;
   url: string;
@@ -10,4 +10,4 @@ interface News {
   fetchedAt: string;
 }
 
-export default News
+export default Article
